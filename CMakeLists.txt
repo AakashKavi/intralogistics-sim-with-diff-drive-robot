@@ -13,11 +13,11 @@ install(
   DESTINATION share/diffbot_example
 )
 install(
-  DIRECTORY worlds gui rviz
+  DIRECTORY worlds gui rviz maps
   DESTINATION share/diffbot_example
 )
 install(
-  PROGRAMS scripts/teleop_safety_filter.py
+  PROGRAMS scripts/teleop_safety_filter.py scripts/mission_runner.py
   DESTINATION lib/diffbot_example
 )
 

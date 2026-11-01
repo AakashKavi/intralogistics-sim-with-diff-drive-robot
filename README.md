@@ -152,6 +152,45 @@ user account is actually in the `render`/`video` groups:
 sudo usermod -aG render,video $USER   # then log out and back in
 ```
 
+## SLAM, navigation, exploration and missions
+
+Start the sim first (`diffbot_gazebo_sim.launch.py`), then layer these on top. Needs
+`ros-humble-slam-toolbox`, `ros-humble-navigation2`, `ros-humble-nav2-bringup`, and optionally
+`ros-humble-robot-localization`. Exploration uses
+[m-explore-ros2](https://github.com/robo-friends/m-explore-ros2) (`explore_lite`), cloned and built
+from source into the workspace `src/`.
+
+```bash
+# 1. Map the warehouse live (SLAM) and navigate on that map:
+ros2 launch diffbot_example navigation.launch.py                 # slam:=true is the default
+# 2. ...and let the robot explore on its own:
+ros2 launch diffbot_example explore.launch.py
+# 3. Save the map (use an absolute path):
+ros2 run nav2_map_server map_saver_cli -f ~/ros2_control_ws/src/diffbot_example/maps/warehouse \
+    --ros-args -p use_sim_time:=true
+
+# Later runs: navigate on the saved map with AMCL localization (robot must start at the origin):
+ros2 launch diffbot_example navigation.launch.py slam:=false
+# Pick/drop missions from config/missions.yaml:
+ros2 run diffbot_example mission_runner.py --ros-args -p use_sim_time:=true
+```
+
+How it fits together:
+
+- **Odometry** is closed-loop (`open_loop: false`): it follows measured wheel motion, so it tracks
+  `/ground_truth/odom` closely instead of drifting freely. The controller publishes `odom -> base_link`.
+- **IMU** (`/imu`) is bridged to ROS. `use_ekf:=true` on the sim launch fuses it with wheel odometry
+  in a `robot_localization` EKF (`/odometry/filtered`; it does not publish TF).
+- **Nav2** (`config/nav2_params.yaml`) uses the chassis footprint, 0.4 m/s limits and lidar-only costmaps.
+- **Safety filter + Nav2**: Nav2's final `/cmd_vel` goes through `teleop_safety_filter` too. Whichever
+  source spoke last is in control, so pressing a key overrides Nav2. For Nav2 commands the filter is only
+  a last-resort backstop (`nav_stop_distance`, 0.35 m), and the auto-turn takeover applies to teleop only.
+- **Missions** (`config/missions.yaml`) are map-frame poses for `maps/warehouse.yaml`, whose origin matches
+  the world, so keep the default spawn at (0, 0).
+
+Notes: `slam_toolbox` only adds scans once the robot has moved, so a stationary robot shows a tiny map.
+The saved map covers the warehouse floor but the upper-left area was not fully explored.
+
 ## Known limitations
 
 - `AWS_WAREHOUSE_MODELS_PATH` in `diffbot_gazebo_sim.launch.py` is a hardcoded absolute path to
@@ -165,5 +204,5 @@ sudo usermod -aG render,video $USER   # then log out and back in
   upstream `aws-robomaker-small-warehouse-world` repo will need the same fix re-applied to
   `models/aws_robomaker_warehouse_GroundB_01/model.sdf`'s `<iyy>` value (it's a static model, so
   the exact number doesn't matter — anything satisfying the triangle inequality works).
-- Wheel odometry is `open_loop: true` — it integrates commanded velocity, not measured wheel
-  motion, so the drift you'll see in the odometry-vs-ground-truth plot is expected, not a bug.
+- Wheel odometry is closed loop (measured wheel motion), but still wheel-based: it drifts under wheel
+  slip, so SLAM/AMCL correct it through the `map -> odom` transform.

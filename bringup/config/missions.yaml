@@ -1,0 +1,14 @@
+# Map-frame poses for maps/warehouse.yaml (origin matches the world: robot spawns at 0,0).
+initial_pose: {x: 0.0, y: 0.0, yaw_deg: 0.0}   # used when Nav2 runs with AMCL (slam:=false)
+cycles: 2
+locations:
+  home:   {x:  0.0, y:  0.0, yaw_deg: 0.0}
+  pick_a: {x: -4.3, y: -3.6, yaw_deg: 90.0}
+  drop_a: {x:  9.2, y:  2.3, yaw_deg: 0.0}
+  drop_b: {x: 11.7, y:  8.8, yaw_deg: 90.0}
+tasks:
+  - {go_to: pick_a, action: pick}
+  - {go_to: drop_a, action: drop}
+  - {go_to: pick_a, action: pick}
+  - {go_to: drop_b, action: drop}
+  - {go_to: home,   action: park}
