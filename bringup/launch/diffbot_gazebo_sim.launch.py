@@ -110,6 +110,15 @@ def generate_launch_description():
             description="Spawn yaw (rotation about Z), in radians.",
         )
     )
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            "use_ekf",
+            default_value="false",
+            description="Run a robot_localization EKF fusing wheel odometry and "
+            "the IMU (publishes /odometry/filtered). Needs "
+            "ros-humble-robot-localization.",
+        )
+    )
     gui = LaunchConfiguration("gui")
     world = LaunchConfiguration("world")
     enable_plots = LaunchConfiguration("enable_plots")
@@ -182,6 +191,7 @@ def generate_launch_description():
             "/depth_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
             "/depth_camera/image/points@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked",
             "/ground_truth/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+            "/imu@sensor_msgs/msg/Imu[gz.msgs.IMU",
         ],
         output="screen",
     )
@@ -208,6 +218,16 @@ def generate_launch_description():
         arguments=[
             "--frame-id", "depth_camera_link_optical",
             "--child-frame-id", "diffbot/base_link/depth_camera",
+        ],
+    )
+
+    # Same quirk for the IMU: gz-sim stamps it with the scoped entity name.
+    static_tf_imu = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        arguments=[
+            "--frame-id", "imu_link",
+            "--child-frame-id", "diffbot/base_link/imu",
         ],
     )
 
@@ -252,7 +272,7 @@ def generate_launch_description():
         package="robot_state_publisher",
         executable="robot_state_publisher",
         output="screen",
-        parameters=[robot_description],
+        parameters=[robot_description, {"use_sim_time": True}],
     )
 
     joint_state_broadcaster_spawner = Node(
@@ -315,6 +335,20 @@ def generate_launch_description():
         condition=IfCondition(enable_plots),
     )
 
+    ekf_node = Node(
+        package="robot_localization",
+        executable="ekf_node",
+        name="ekf_filter_node",
+        output="screen",
+        parameters=[
+            PathJoinSubstitution(
+                [FindPackageShare("diffbot_example"), "config", "ekf.yaml"]
+            )
+        ],
+        remappings=[("odometry/filtered", "/odometry/filtered")],
+        condition=IfCondition(LaunchConfiguration("use_ekf")),
+    )
+
     nodes = [
         validate_spawn_pose,
         set_hardware_rendering,
@@ -326,6 +360,8 @@ def generate_launch_description():
         node_robot_state_publisher,
         static_tf_laser,
         static_tf_depth_camera,
+        static_tf_imu,
+        ekf_node,
         gz_spawn_entity,
         joint_state_broadcaster_spawner,
         robot_controller_spawner,

@@ -11,7 +11,7 @@ import math
 import rclpy
 from rclpy.duration import Duration
 from rclpy.node import Node
-from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import Twist, TwistStamped
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32
 
@@ -28,6 +28,11 @@ class TeleopSafetyFilter(Node):
         self.declare_parameter('side_end_angle_deg', 90.0)
         self.declare_parameter('wait_time', 5.0)
         self.declare_parameter('turn_angle_deg', 80.0)
+        # Nav2 commands: Nav2 plans around obstacles itself, so this is only a
+        # last-resort backstop, much tighter than the teleop stop distance.
+        self.declare_parameter('nav_cmd_topic', '/cmd_vel')
+        self.declare_parameter('nav_stop_distance', 0.35)
+        self.declare_parameter('nav_cmd_timeout', 0.5)
 
         self.turn_speed = self.get_parameter('turn_speed').value
         self.stop_distance = self.get_parameter('stop_distance').value
@@ -35,6 +40,8 @@ class TeleopSafetyFilter(Node):
         self.side_start_angle = math.radians(self.get_parameter('side_start_angle_deg').value)
         self.side_end_angle = math.radians(self.get_parameter('side_end_angle_deg').value)
         self.wait_time = self.get_parameter('wait_time').value
+        self.nav_stop_distance = self.get_parameter('nav_stop_distance').value
+        self.nav_cmd_timeout = self.get_parameter('nav_cmd_timeout').value
         turn_angle = math.radians(self.get_parameter('turn_angle_deg').value)
         self.turn_duration = turn_angle / self.turn_speed
 
@@ -42,9 +49,16 @@ class TeleopSafetyFilter(Node):
         self.forward_distance_pub = self.create_publisher(Float32, '/forward_obstacle_distance', 10)
         self.teleop_sub = self.create_subscription(
             TwistStamped, '/cmd_vel_teleop', self.teleop_callback, 10)
+        self.nav_sub = self.create_subscription(
+            Twist, self.get_parameter('nav_cmd_topic').value, self.nav_callback, 10)
         self.scan_sub = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
 
         self.latest_teleop_cmd = None
+        self.latest_nav_cmd = None
+        self.latest_nav_time = None
+        # Whichever source spoke last is in control, so a human can always
+        # override Nav2 by pressing a key.
+        self.active_source = 'teleop'
         self.latest_scan = None
         self.state = 'TELEOP'
         self.blocked_since = None
@@ -57,6 +71,12 @@ class TeleopSafetyFilter(Node):
 
     def teleop_callback(self, msg):
         self.latest_teleop_cmd = msg
+        self.active_source = 'teleop'
+
+    def nav_callback(self, msg):
+        self.latest_nav_cmd = msg
+        self.latest_nav_time = self.get_clock().now()
+        self.active_source = 'nav'
 
     def scan_callback(self, msg):
         self.latest_scan = msg
@@ -100,7 +120,17 @@ class TeleopSafetyFilter(Node):
         publishable_distance = min_ahead if math.isfinite(min_ahead) else scan.range_max
         self.forward_distance_pub.publish(Float32(data=publishable_distance))
 
-        if self.state == 'TELEOP':
+        if self.state == 'TELEOP' and self.active_source == 'nav':
+            fresh = (self.latest_nav_time is not None and
+                     (now - self.latest_nav_time).nanoseconds / 1e9 < self.nav_cmd_timeout)
+            linear_x = self.latest_nav_cmd.linear.x if fresh else 0.0
+            angular_z = self.latest_nav_cmd.angular.z if fresh else 0.0
+            if linear_x > 0.0 and min_ahead < self.nav_stop_distance:
+                linear_x = 0.0
+            self.blocked_since = None
+            self.publish_cmd(linear_x, angular_z)
+
+        elif self.state == 'TELEOP':
             cmd = self.latest_teleop_cmd
             linear_x = cmd.twist.linear.x if cmd is not None else 0.0
             angular_z = cmd.twist.angular.z if cmd is not None else 0.0
